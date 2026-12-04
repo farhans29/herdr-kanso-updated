@@ -192,3 +192,30 @@ test("j walks computers, projects, sessions, sub-sessions and asleep rows in the
   for (let i = 1; i < view.nav.length; i++) { view.listKeyDown({ key: "j", modifiers: {} }, cx); seen.push(view.navKey); }
   assert.deepEqual(seen, clone(view.nav.map((n) => n.key)), "j goes down that path one row at a time");
 });
+
+test("an open foldBox sizes naturally without clipping when terminals grow, and a hovered remote machine name shrinks for its 3 tools", async () => {
+  const { root } = await sidebar({
+    hoverMachine: "dark",
+    before: (view) => { view.foldH = { sp1: 64 }; },
+  });
+  const fold = byId(root, "fold-sp1");
+  assert.ok(fold, "project sessions sit inside fold-sp1");
+  assert.equal(last(fold, ["h"]), "auto", "open at rest: never clamped to stale foldH");
+  assert.equal(fold.calls.some((call) => call[0] === "overflow_hidden"), false, "open at rest: never clips newly added terminals");
+  assert.ok(byId(fold, "fold-inner-sp1"), "inner size observer keeps a stable id");
+
+  const darkName = nodes(byId(root, "machine-dark")).find((el) => el.calls.some((call) => call[0] === "truncate"));
+  assert.ok(darkName.calls.some((call) => call[0] === "flex_shrink_1"), "hovered remote machine name shrinks so all 3 tools fit");
+  assert.equal(darkName.calls.some((call) => call[0] === "flex_none"), false);
+
+  const folding = await sidebar({
+    before: (view) => {
+      view.foldH = { sp1: 96 };
+      view.folding = { id: "sp1", open: false, phase: 1, at: Date.now() };
+      view.agentsFolded.add("sp1");
+    },
+  });
+  const closing = byId(folding.root, "fold-sp1");
+  assert.equal(closing.calls.some((call) => call[0] === "overflow_hidden"), true, "actively folding still clips");
+  assert.equal(last(closing, ["h"]), 0, "actively folding collapses to 0");
+});

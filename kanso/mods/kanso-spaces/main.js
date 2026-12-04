@@ -774,11 +774,16 @@ export default class Spaces extends RetryingView {
   pickAgent(place, a) {
     if (this.starting) return;
     this.starting = true;
+    if (!a) {
+      try { place.tree ? openAt(place, place.tree.folder, null, place.tree.branch) : startIn(place, null); }
+      finally { closeOverlay(props()?.overlay); }
+      return;
+    }
     const project = registry().find((p) => p.id === place.project) ?? null;
-    viewerFor(place.machine).then(async (viewed) => {
-      const argv = viewed(a?.run ?? null);
+    const start = viewerFor(place.machine).then(async (viewed) => {
+      const argv = viewed(a.run ?? null);
       if (place.tree) { openAt(place, place.tree.folder, argv, place.tree.branch); return; }
-      const own = place.folder && a ? await ownTree(place, a).catch(() => null) : null;
+      const own = place.folder ? await ownTree(place, a).catch(() => null) : null;
       const other = own?.busy?.[0];
       const who = other ? this.nameOf(other) : "";
       if (own?.path) {
@@ -789,7 +794,7 @@ export default class Spaces extends RetryingView {
       if (own?.error) notify({ title: `${a.name} shares the folder with ${who}`, body: `Its own worktree could not be made: ${own.error}`, level: "warning", timeout: 8000 });
       startIn(place, argv);
     });
-    this.thenClose(project && a ? this.db().setProjectAgent(project.id, a.key) : null);
+    this.thenClose(Promise.all([start, project ? this.db().setProjectAgent(project.id, a.key) : null]));
   }
 
   // The toolbar's +, one menu in every view: the open project's agents and Terminal, then a new project, then Arrange. With no project open it asks which.
@@ -2803,7 +2808,7 @@ export default class Spaces extends RetryingView {
       }) : [];
       const inner = [...(st?.out ?? []), ...tabs];
       const box = (inner.length ? this.foldBox(r.w.id, open, inner, ctx.now) : [])
-        .map((el) => item(el, open ? ((this.foldH ?? {})[r.w.id] ?? st?.h ?? 0) : 0, open && st?.focus != null ? agentMark(st.focus, st.focusH) : null));
+        .map((el) => item(el, open ? ((tabs.length ? this.foldH?.[r.w.id] ?? st?.h : st?.h ?? this.foldH?.[r.w.id]) ?? 0) : 0, open && st?.focus != null ? agentMark(st.focus, st.focusH) : null));
       return [...gap, head, ...this.runFailureRow(keyOfSpace(r.w, home()), r.w.id, c), ...box];
     };
     const drawAll = (list) => list.flatMap((r, i) => draw(r, i === 0));
@@ -2974,10 +2979,11 @@ export default class Spaces extends RetryingView {
   // Opening draws the box at 0 for one frame (`phase`) so the height ease has a start;
   // closing keeps the rows drawn for FOLD_MS so it has an end to show.
   toggleFold(id, open, cx) {
-    this.folding = { id, open, phase: 0, at: Date.now() };
-    const tick = (cx) => { if (this.folding?.id !== id) return; if (this.folding.phase === 0) this.folding.phase = 1; this.redraw(cx); };
+    const at = Date.now();
+    this.folding = { id, open, phase: 0, at };
+    const tick = (cx) => { if (this.folding?.id !== id || this.folding.at !== at) return; if (this.folding.phase === 0) this.folding.phase = 1; this.redraw(cx); };
     cx.timer.after(16, tick);
-    cx.timer.after(FOLD_MS, (cx) => { if (this.folding?.id === id && !this.folding.open) this.redraw(cx); });
+    cx.timer.after(FOLD_MS, (cx) => { if (this.folding?.id === id && this.folding.at === at) { this.folding = null; this.redraw(cx); } });
   }
 
   unfolded(id, open, now) {
@@ -2988,16 +2994,19 @@ export default class Spaces extends RetryingView {
   foldBox(id, open, rows, now, gap = SIDEBAR.gap) {
     if (!rows.length) return [];
     this.foldH ??= {};
-    const mine = this.folding?.id === id;
-    const closing = !open && mine;
-    const start = open && mine && this.folding.open && this.folding.phase === 0;
+    const animating = this.folding?.id === id && now - this.folding.at < FOLD_MS;
+    const clipped = animating || !open;
+    const collapsed = !open ? (!animating || this.folding.phase > 0) : (animating && this.folding.open && this.folding.phase === 0);
     const h = this.foldH?.[id];
-    const inner = v_flex().w_full().flex_none().px(G.sm).gap(gap).children(rows)
-      .on_size_change((s, cx) => { if (this.foldH[id] !== s.height) { this.foldH[id] = s.height; this.redraw(cx); } });
+    const inner = v_flex().id(`fold-inner-${id}`).w_full().flex_none().px(G.sm).gap(gap).children(rows)
+      .on_size_change((s, cx) => { if (Math.abs((this.foldH[id] ?? -1) - s.height) >= 0.5) { this.foldH[id] = s.height; this.redraw(cx); } });
     // Out to the list's edges, so the rows' ground is not cut short.
-    return [v_flex().id(`fold-${id}`).mx(-G.sm).flex_none().overflow_hidden()
-      .h(closing || start ? 0 : h ?? "auto").opacity(closing || start ? 0 : 1)
-      .transition("height", GLIDE).transition("opacity", GLIDE)
+    // Clamp height and clip only while folding/unfolding; at rest let open rows size naturally.
+    return [v_flex().id(`fold-${id}`).mx(-G.sm).flex_none()
+      .when(clipped, (el) => el.overflow_hidden()
+        .h(collapsed ? 0 : h ?? "auto").opacity(collapsed ? 0 : 1)
+        .transition("height", GLIDE).transition("opacity", GLIDE))
+      .when(!clipped, (el) => el.h("auto"))
       .child(inner)];
   }
 

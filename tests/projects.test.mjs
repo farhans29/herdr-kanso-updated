@@ -556,3 +556,39 @@ test("In the + menu Enter runs the highlighted row only when the list holds the 
   await flushed();
   assert.deepEqual(calls.at(-1), ["tab.new", { space: "sp-api", folder: "/work/api", argv: ["claude"] }], "focus on the list: the highlighted row runs");
 });
+
+test("Clicking Terminal in the + menu starts the tab before closing the popup, and picking an agent waits for start before closing", async () => {
+  const order = [];
+  let finishProbe = null;
+  const probeGate = new Promise((resolve) => { finishProbe = resolve; });
+  const { Spaces } = await agentMenu({
+    props: () => ({ overlay: "ov1", newAgent: devbox(), start: true }),
+    run: (cmd, args) => order.push(["run", cmd, clone(args ?? null)]),
+    closeOverlay: (id) => order.push(["close", id]),
+    exec: async (cmd) => {
+      await probeGate;
+      if (cmd === "uname") return { code: 0, stdout: "Linux\n" };
+      return { code: 1, stdout: "" };
+    },
+    keys: () => [],
+  });
+  const termView = new Spaces();
+  termView.pickAgent(devbox(), null);
+  assert.deepEqual(order, [
+    ["run", "space.select", { id: "sp-api" }],
+    ["run", "tab.new", { space: "sp-api", folder: "/work/api" }],
+    ["close", "ov1"],
+  ], "Terminal starts synchronously and closes only after tab.new");
+
+  order.length = 0;
+  const agentView = new Spaces();
+  agentView.publishRegistry = async () => {};
+  agentView.db = () => ({ setProjectAgent: async () => {} });
+  agentView.pickAgent(devbox(), TWO_AGENTS[0]);
+  await flushed();
+  assert.deepEqual(order, [], "agent start waits for remote probe instead of closing early");
+  finishProbe();
+  await flushed();
+  assert.equal(order.at(-1)?.[0], "close", "popup closes after agent launch completes");
+  assert.ok(order.some(([kind, cmd]) => kind === "run" && cmd === "tab.new"), "agent tab.new ran before close");
+});
