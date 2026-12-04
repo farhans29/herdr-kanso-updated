@@ -89,3 +89,23 @@ test("Every copy of ui-tooltip.js is its source", () => {
   assert.ok(entry?.copies.length, "ui-tooltip.js is shared");
   for (const copy of entry.copies) assert.equal(repoText(copy), repoText(entry.source), copy);
 });
+
+test("boundChord and glyphs cache key-table and platform lookups while respecting layout:kanso shadowing", async () => {
+  let keyReads = 0, platformReads = 0;
+  const bindings = [
+    { section: "global", keys: "cmd-1", action: "global.one" },
+    { section: "layout:kanso", keys: "cmd-1", action: "kanso-tabs.tab-1" },
+    { section: "global", keys: "cmd-2", action: "global.two" },
+  ];
+  const { boundChord, glyphs } = await load("kanso-panel/ui-tooltip.js", ["boundChord", "glyphs"], {
+    window: () => { platformReads += 1; return { platform: "macos" }; },
+    keys: () => { keyReads += 1; return bindings; },
+  });
+  assert.equal(boundChord("global.one"), "", "shadowed by layout:kanso");
+  assert.equal(boundChord("kanso-tabs.tab-1"), "cmd-1");
+  assert.equal(boundChord("global.two"), "cmd-2");
+  assert.equal(keyReads, 1, "keys() read once within the cache window");
+  assert.equal(glyphs("cmd-1"), "⌘1");
+  assert.equal(glyphs("cmd-2"), "⌘2");
+  assert.equal(platformReads, 1, "window().platform read once");
+});

@@ -1,7 +1,7 @@
 import { button, grow, menu, plus, stack, tabSkeleton, tabs } from './kit.js';
 
 export const tabBarStates = ['connected', 'connecting', 'unreachable'];
-export const tabBar = ({ items = [], value = null, folded = [], overflow = false, panels = [], panel = null, state = 'connected', arrange = true, help = false, tips = {}, windows = false } = {}) => {
+export const tabBar = ({ items = [], value = null, folded = [], overflow = false, panels = [], morePanels = false, panel = null, state = 'connected', arrange = true, help = false, tips = {}, windows = false } = {}) => {
   const connected = state === 'connected';
   const door = (icon, label, { active = false, name = '', held = false, reveal = null } = {}) => button({ label, kind: icon || reveal ? 'icon' : 'quiet', icon: icon || 'none', active, tip: tips[label] ?? '', name, held, reveal });
   const insertion = () => stack({ variant: 'tab bar insertion' });
@@ -15,7 +15,8 @@ export const tabBar = ({ items = [], value = null, folded = [], overflow = false
     overflow ? stack({ variant: 'tab bar menu' }, menu({ items: folded.map((item) => ({ key: item.key, label: item.label, mark: item.mark })) })) : null) : null;
   const tools = connected ? [door('lu-plus', 'New tab'), arrange ? door('lu-panels-top-left', 'Arrange') : null] : null;
   const right = connected ? panels.flatMap(panelDoor) : null;
+  const moreDoors = connected && morePanels ? door('lu-ellipsis', 'More panels', { name: 'panel:more' }) : null;
   const own = help ? door('lu-circle-question-mark', 'kansō help') : null;
   const system = windows ? [door('lu-minus', 'Minimize'), door('lu-square', 'Maximize'), door('lu-x', 'Close')] : null;
-  return stack({ variant: 'tab bar' }, tabList, more, tools, grow(), stack({ variant: 'tab bar doors' }, right, own, system));
+  return stack({ variant: 'tab bar' }, tabList, more, tools, grow(), stack({ variant: 'tab bar doors' }, right, moreDoors, own, system));
 };

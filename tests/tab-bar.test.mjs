@@ -672,3 +672,84 @@ test("With tabs folded, Tab reaches +N, which Enter and Space open, then the fol
   const open = b.view.render(b.cx);
   walk(b, open, [...CHOSEN, ["+2", []], ["cart-ui", [["tab.select", { id: "t2" }]]], ["tests", [["tab.select", { id: "t3" }]]], ...TOOLS, ...DOORS, HELP]);
 });
+
+const AGENT_PANES = [
+  { tab: "t1", program: { name: "Claude", agent: true, icon: "icons/claude.png", tint: false } },
+  { tab: "t2", program: { name: "Codex", agent: true } },
+];
+
+test("tabProgram resolves the lead agent's logo or falls back to Herdr's agent/shell icons, and phone/reveal thresholds gate narrow mode", async () => {
+  const { tabProgram, isPhoneWidth, allowInlineReveal } = await load("kanso-tabs/tab-bar-model.js", ["tabProgram", "isPhoneWidth", "allowInlineReveal"]);
+  const ps = [
+    { tab: "t1", program: { name: "zsh", icon: "icons/zsh.svg", tint: true } },
+    ...AGENT_PANES,
+    { tab: "t3", program: { name: "bash" } },
+  ];
+  assert.deepEqual(clone(tabProgram({ id: "t1" }, ps)), { icon: "icons/claude.png", tint: false, name: "Claude" });
+  assert.deepEqual(clone(tabProgram({ id: "t2" }, ps)), { icon: "icons/agent.svg", tint: true, name: "Codex" });
+  assert.deepEqual(clone(tabProgram({ id: "t3" }, ps)), { icon: "icons/shell.svg", tint: true, name: "bash" });
+  assert.deepEqual(clone(tabProgram({ id: "t4" }, ps)), { icon: "icons/shell.svg", tint: true, name: "Terminal" });
+  assert.equal(isPhoneWidth(null), false);
+  assert.equal(isPhoneWidth(540), true);
+  assert.equal(isPhoneWidth(541), false);
+  assert.equal(allowInlineReveal({ barWidth: null, room: null }), true);
+  assert.equal(allowInlineReveal({ barWidth: 719, room: 400 }), false);
+  assert.equal(allowInlineReveal({ barWidth: 800, room: 259 }), false);
+  assert.equal(allowInlineReveal({ barWidth: 720, room: 260 }), true);
+});
+
+test("foldDoors keeps all doors when wide, folds overflowing doors into a menu while keeping the active panel visible, and folds all when space is tiny", async () => {
+  const { foldDoors } = await load("kanso-tabs/tab-bar-model.js", ["foldDoors"]);
+  const doors = ["files", "insights", "pr", "issues", "ports", "containers"].map((id) => ({ id }));
+  assert.deepEqual(clone(foldDoors({ doors, barWidth: null })), { shown: doors, folded: [] });
+  assert.deepEqual(clone(foldDoors({ doors, barWidth: 900, fixedCount: 1 })), { shown: doors, folded: [] });
+  const narrow = foldDoors({ doors, barWidth: 420, activePanel: "containers", fixedCount: 1 });
+  assert.ok(narrow.shown.length > 0 && narrow.folded.length > 0, "some doors fold");
+  assert.ok(narrow.shown.some((d) => d.id === "containers"), "the active panel stays visible");
+  assert.equal(narrow.shown.length + narrow.folded.length, doors.length);
+  const tiny = foldDoors({ doors, barWidth: 220, activePanel: "containers", fixedCount: 1 });
+  assert.deepEqual(clone(tiny), { shown: [], folded: doors });
+});
+
+test("At phone width, tabs collapse to logo-only pills with tooltips and blocked dots, inline door reveal turns off, and overflowing doors open in a More panels popover", async () => {
+  const b = await bar({ tree: withPanel(null), panes: AGENT_PANES });
+  b.view.barW.bar = 480;
+  const root = b.view.render(b.cx);
+  const chosen = tab(root, "t1"), waiting = tab(root, "t2");
+  assert.equal(arg(chosen, "tooltip"), "checkout");
+  assert.equal(texts(chosen).includes("checkout"), false, "logo-only tab hides its text label");
+  assert.equal(part(chosen, "t1", "close"), null, "logo-only tab hides its ×");
+  assert.ok(everyDrawn(chosen).some((el) => arg(el, "image") === "icons/claude.png" && arg(el, "size") === 16), "non-tinted logo draws as an image at ICON size");
+  assert.ok(everyDrawn(waiting).some((el) => arg(el, "svg") === "icons/agent.svg" && arg(el, "size") === 16), "tinted fallback draws as an svg at ICON size");
+  assert.equal(all(waiting, (el) => calls(el, "bg").some((call) => call[1] === b.c.blocked)).length, 1, "blocked tab keeps its dot in logo-only mode");
+  const files = door(root, "Files");
+  assert.ok(files, "leading door stays visible");
+  assert.equal(revealOf(files), null, "inline hover reveal is disabled when narrow");
+  const more = door(root, "More panels");
+  assert.ok(more, "overflowing doors show the More panels button");
+  assert.match(arg(more, "tooltip"), /^More panels \(\d+\)$/);
+  handler(more, "on_click")({}, b.cx);
+  assert.equal(b.view.doorsMoreOpen, true);
+  const pop = byTag(b.view.render(b.cx), "doors-more-menu");
+  assert.ok(pop, "clicking More panels opens its popover");
+  const list = arg(pop, "content");
+  assert.ok(texts(list).includes("Panels") && texts(list).includes("Timeline"), "folded panels appear in the menu");
+  handler(find(list, (el) => calls(el, "on_click").length > 0 && texts(el).includes("Timeline")), "on_click")({}, b.cx);
+  assert.equal(b.view.doorsMoreOpen, false);
+  assert.equal(b.view.want, "timeline", "choosing a folded panel mounts it");
+  b.view.doorsMoreOpen = true;
+  b.view.barW.bar = 1200;
+  b.view.render(b.cx);
+  assert.equal(b.view.doorsMoreOpen, false, "widening the bar resets the overflow menu");
+});
+
+test("Double-clicking an unnamed tab seeds the rename field with its program name, places the caret at the end, and names it cleanly if refused", async () => {
+  const b = await bar({ tabs: [TABS[0], { ...TABS[1], name: "2", named: false }, TABS[2]], panes: [{ tab: "t2", program: { name: "Codex", agent: true } }], fails: "tab.rename" });
+  pressOf(tab(b.view.render(b.cx), "t2"), "left")({ click_count: 2 }, b.cx);
+  assert.equal(b.view.renaming.text.value(), "Codex");
+  const editing = tab(b.view.render(b.cx), "t2");
+  assert.equal(arg(part(editing, "t2", "name"), "w"), 140, "inline rename field has a fixed readable width");
+  b.view.renaming.text.value = () => "agent-work";
+  b.view.endRename(b.cx, true);
+  assert.deepEqual(clone(b.toasts), [{ title: "Couldn't rename Codex", level: "error" }]);
+});

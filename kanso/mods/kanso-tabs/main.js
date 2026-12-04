@@ -17,14 +17,14 @@ import { openArrange } from "./open.js";
 import { DIALOG, G, T, W, glyphOf, tokens } from "./ui.js";
 import { pressAgain, Armed } from "./ui-button.js";
 import { TextField } from "./ui-field.js";
-import { plus, tooltip } from "./kit.js";
+import { menu, plus, tooltip } from "./kit.js";
 import { tabBarRoom } from "./ui-stack.js";
 import { tabBar } from "./tab-bar.js";
 import { boundChord } from "./ui-tooltip.js";
 import { contextMenu } from "./context-menu.js";
 import { TAB_NAME_LIMIT } from "./ui-tab.js";
 import { pieceLines } from "./piece-lines.js";
-import { tabMark, tabName, barState, foldTabs, renameWaits, landing, heldOn, dropMarks } from "./tab-bar-model.js";
+import { tabMark, tabName, tabProgram, isPhoneWidth, barState, foldTabs, foldDoors, allowInlineReveal, renameWaits, landing, heldOn, dropMarks } from "./tab-bar-model.js";
 import { Kdb, projectKey } from "./kdb.js";
 import { projectOpen, OPEN } from "./panel-state.js";
 import { TOOLS, PROBE_MS, probeTools, available, UNKNOWN_TOOLS, FAILED_TOOLS } from "./sim-registration.js";
@@ -153,6 +153,7 @@ export default class Tabs extends View {
   renaming = null;
   renamed = null;
   moreOpen = false;
+  doorsMoreOpen = false;
   asking = new Set();
   answers = {};
   here = "";
@@ -411,13 +412,14 @@ export default class Tabs extends View {
     return next;
   }
 
-  // Double-click renames in place, the name selected; Enter or leaving keeps it, Escape restores it.
-  startRename(tab, cx) {
-    const text = new TextField({ value: tab.name }, { limit: TAB_NAME_LIMIT });
-    text.set_selected_range({ start: 0, end: tab.name.length });
+  // Double-click renames in place with a visible blinking caret at the end; Enter or leaving keeps it, Escape restores it.
+  startRename(tab, cx, ps = panes()) {
+    const initial = tab.named !== false && tab.name ? tab.name : tabName(tab, ps);
+    const text = new TextField({ value: initial }, { limit: TAB_NAME_LIMIT });
+    text.set_selected_range({ start: initial.length, end: initial.length });
     text.on("submit", (_e, cx) => this.endRename(cx, true));
     text.on("blur", (_e, cx) => this.endRename(cx, true));
-    this.renaming = { id: tab.id, from: tab.name, text };
+    this.renaming = { id: tab.id, from: tab.named !== false ? tab.name : "", label: initial, text };
     text.focus();
     cx.timer?.after(0, () => this.renaming?.text.focus());
     cx.notify();
@@ -434,8 +436,8 @@ export default class Tabs extends View {
   }
 
   // The new name draws at once and waits, on another computer, until the tab carries it.
-  rename({ id, from }, name) {
-    this.renamed = { id, from, name };
+  rename({ id, from, label }, name) {
+    this.renamed = { id, from: from || label, name };
     try { run("tab.rename", { id, name }); } catch { this.refuseRename(); }
   }
 
@@ -483,16 +485,20 @@ export default class Tabs extends View {
     if (from && from !== tab.id) run("tab.move", { id: from, index: space.tabs.findIndex((other) => other.id === tab.id) + 1 });
   }
 
-  // What the tab draws now: its mark, the press that arms it, the rename in place or waiting, the hold while it is dragged.
-  tabLook(tab, ps) {
+  // What the tab draws now: its mark, program logo, the press that arms it, the rename in place or waiting, the hold while it is dragged.
+  tabLook(tab, ps, { iconOnly = false } = {}) {
     // Armed only while its × is there to press again: the chosen tab.
     const armed = tab.active && this.armed.is(closeKey(tab));
     const waiting = this.renamed?.id === tab.id;
+    const prog = tabProgram(tab, ps);
     return {
       key: tab.id, label: waiting ? this.renamed.name : tabName(tab, ps), mark: shown("tabs.state", true, pieces(shared)) ? tabMark(tab) : null, armed, pending: waiting,
       tip: armed ? pressAgain(`close ${tabName(tab, ps)}`) : null,
       held: heldOn(tab.id, this.pressed, this.dropAt),
       editing: this.renaming?.id === tab.id ? this.renaming.text : null,
+      programIcon: prog.icon,
+      programTint: prog.tint,
+      iconOnly,
     };
   }
 
@@ -599,24 +605,36 @@ export default class Tabs extends View {
     // A panel turned off while open closes (a file's preview has no button to turn off).
     if (now && now !== "preview" && !enabled.includes(now) && !this.inFlight(now)) this.mount(null);
     const windows = Boolean(window()?.buttons);
-    const doors = connected ? shownPanels : [];
+    const allDoors = connected ? shownPanels : [];
     const tools = connected ? [this.toolW.plus ?? null, ...(arrange ? [this.toolW.arrange ?? null] : [])] : [];
     const fixed = Array.from({ length: 1 + (windows ? 3 : 0) }, () => null);
-    const room = this.barW.bar === undefined ? null : tabBarRoom(this.barW.bar, { tools, doors: [...doors.map((p) => this.doorW[p.id] ?? null), ...fixed] });
+    const { shown: doors, folded: foldedDoors } = foldDoors({
+      doors: allDoors,
+      barWidth: this.barW.bar ?? null,
+      activePanel: now,
+      toolsCount: tools.length,
+      fixedCount: fixed.length,
+    });
+    if (foldedDoors.length === 0) this.doorsMoreOpen = false;
+    const moreDoorsSlot = foldedDoors.length > 0 ? [null] : [];
+    const room = this.barW.bar === undefined ? null : tabBarRoom(this.barW.bar, { tools, doors: [...doors.map((p) => this.doorW[p.id] ?? null), ...moreDoorsSlot, ...fixed] });
+    const inlineReveal = allowInlineReveal({ barWidth: this.barW.bar ?? null, room });
+    const iconOnly = isPhoneWidth(this.barW.bar ?? null);
     if (this.hoverPanel && !doors.some((p) => p.id === this.hoverPanel)) this.hoverPanel = null;
     const { shown: kept, folded } = connected ? foldTabs({ widths: openTabs.map((tab) => this.tabW[tab.id]), chosen: openTabs.findIndex((tab) => tab.active), room, gap: G.hair, more: (this.barW.more ?? 0) + G.sm })
       : { shown: openTabs.map((_, i) => i), folded: [] };
     const drawn = kept.map((i) => openTabs[i]);
     const drops = dropMarks(drawn.map((tab) => tab.id), this.pressed, this.dropAt);
     const doorDrops = dropMarks(doors.map((p) => p.id), this.dragPanel, this.dropPanel);
-    const items = drawn.map((tab) => ({ ...this.tabLook(tab, ps), closable: openTabs.length > 1, drop: drops[tab.id] ?? false }));
+    const items = drawn.map((tab) => ({ ...this.tabLook(tab, ps, { iconOnly }), closable: openTabs.length > 1, drop: drops[tab.id] ?? false }));
     const more = plus(folded.length);
     const stop = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     const tips = {
       "New tab": tooltip({ label: "New tab", chord: boundChord("kanso-spaces.start") }),
       Arrange: tooltip({ label: "Arrange", chord: boundChord("kanso-strip.arrange") }),
       "kansō help": tooltip({ label: "kansō help", chord: boundChord("mod.open:kanso-help") }),
-      ...Object.fromEntries(doors.map((p, i) => [p.label, tooltip({ label: p.label, chord: boundChord(`kanso-tabs.panel-${i + 1}`) })])),
+      "More panels": tooltip({ label: `More panels (${foldedDoors.length})` }),
+      ...Object.fromEntries(doors.map((p) => [p.label, tooltip({ label: p.label, chord: boundChord(`kanso-tabs.panel-${allDoors.indexOf(p) + 1}`) })])),
     };
     const presses = {
       "circle-question-mark": () => run("mod.open", { name: "kanso-help" }),
@@ -624,10 +642,23 @@ export default class Tabs extends View {
       ...(connected && arrange ? { "panels-top-left": () => openArrange() } : {}),
       ...(windows ? { minus: () => run("window.minimize"), square: () => run("window.maximize"), x: () => run("window.close") } : {}),
       ...Object.fromEntries(doors.map((p) => [`panel:${p.id}`, () => this.mount(now === p.id ? null : p.id)])),
+      ...(foldedDoors.length > 0 ? { "panel:more": (cx) => { this.doorsMoreOpen = !this.doorsMoreOpen; cx.notify(); } } : {}),
+    };
+    const morePanelsPopover = (trigger) => {
+      const shut = (cx) => { this.doorsMoreOpen = false; cx.notify(); };
+      const menuItems = foldedDoors.map((p) => ({
+        label: p.label,
+        icon: p.icon,
+        checked: now === p.id,
+        onClick: (cx) => { shut(cx); this.mount(now === p.id ? null : p.id); },
+      }));
+      return Popover.new("doors-more-menu").trigger(trigger).open(true).on_open_change((open, cx) => { if (!open) shut(cx); })
+        .content(menu({ title: "Panels", items: menuItems })("doors-more-list", c));
     };
     const wires = {
       ...Object.fromEntries(drawn.map((tab) => [`tab:${tab.id}`, this.tabWire(c, tab, { space, ps, connected })])),
       ...Object.fromEntries(doors.map((p) => [`panel:${p.id}`, this.doorWire(c, p)])),
+      ...(foldedDoors.length > 0 ? { "panel:more": (el) => (this.doorsMoreOpen ? morePanelsPopover(stop(el)) : stop(el)) } : {}),
       plus: (el) => this.toolBox("plus")(stop(el).on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openArrange(); })),
       "panels-top-left": (el) => this.toolBox("arrange")(stop(el)),
       ...Object.fromEntries(["circle-question-mark", "minus", "square", "x"].map((key) => [key, stop])),
@@ -635,8 +666,8 @@ export default class Tabs extends View {
     };
     const bar = tabBar({
       items, value: openTabs.find((tab) => tab.active)?.id ?? null, folded: folded.map((i) => ({ key: openTabs[i].id, label: tabName(openTabs[i], ps), mark: tabMark(openTabs[i]) })),
-      overflow: this.moreOpen, panel: now,
-      panels: doors.map((p) => ({ key: p.id, label: p.label, icon: p.icon, reveal: { shown: !p.icon || now === p.id || this.hoverPanel === p.id, width: nameWidth(p.label) }, held: heldOn(p.id, this.dragPanel, this.dropPanel), drop: doorDrops[p.id] ?? false })), state, arrange, help: true, tips, windows,
+      overflow: this.moreOpen, panel: now, morePanels: foldedDoors.length > 0,
+      panels: doors.map((p) => ({ key: p.id, label: p.label, icon: p.icon, reveal: inlineReveal ? { shown: !p.icon || now === p.id || this.hoverPanel === p.id, width: nameWidth(p.label) } : null, held: heldOn(p.id, this.dragPanel, this.dropPanel), drop: doorDrops[p.id] ?? false })), state, arrange, help: true, tips, windows,
     });
     return bar("tab-bar", c, {
       presses, wires,

@@ -15,11 +15,22 @@ const spanOf = (widths, gap) => (list) => list.reduce((sum, i) => sum + (widths[
 
 /** Which tabs show in `room`: all when they fit; else the chosen one and the first that fit beside +N, which takes `more` with its gap, the rest folded in order.
  * An unmeasured tab counts as nothing, so it draws once and is measured; an unmeasured bar (`room` null) folds nothing. */
+const leadPane = (tab, ps) => ps.find((p) => p.tab === tab.id && p.program?.agent) ?? ps.find((p) => p.tab === tab.id);
+
 export const tabName = (tab, ps = []) => {
   if (tab.named !== false) return tab.name;
-  const lead = ps.find((p) => p.tab === tab.id && p.program?.agent) ?? ps.find((p) => p.tab === tab.id);
-  return lead?.program?.name ?? "Terminal";
+  return leadPane(tab, ps)?.program?.name ?? "Terminal";
 };
+
+/** Resolve the tab's lead program (preferring an agent pane over a plain shell), falling back to a shipped Herdr icon. */
+export function tabProgram(tab, ps = []) {
+  const prog = leadPane(tab, ps)?.program ?? null;
+  if (prog?.icon) return { icon: prog.icon, tint: Boolean(prog.tint), name: prog.name ?? "Terminal" };
+  return { icon: prog?.agent ? "icons/agent.svg" : "icons/shell.svg", tint: true, name: prog?.name ?? "Terminal" };
+}
+
+/** Phone-similar width threshold where terminal/agent tabs collapse to logo-only pills. */
+export const isPhoneWidth = (barWidth, threshold = 540) => barWidth !== null && barWidth !== undefined && barWidth <= threshold;
 
 export function foldTabs({ widths, chosen, room, gap, more }) {
   const all = widths.map((_, i) => i);
@@ -49,3 +60,45 @@ export function dropMarks(ids, from, at) {
 
 /** A rename waits until the tab carries the new name; "" asks Herdr for its own name, which nothing can wait for. */
 export const renameWaits = (rename, tabs) => Boolean(rename?.name) && tabs.some((tab) => tab.id === rename.id && tab.name !== rename.name);
+
+/** Whether hovering a panel door should slide its label open inline instead of showing a tooltip/popup. */
+export function allowInlineReveal({ barWidth = null, room = null, minBar = 720, minRoom = 260 } = {}) {
+  if (barWidth !== null && barWidth !== undefined && barWidth < minBar) return false;
+  if (room !== null && room !== undefined && room < minRoom) return false;
+  return true;
+}
+
+/** Fold overflowing panel doors into a compact popup menu so narrow/phone viewports never clip. */
+export function foldDoors({
+  doors = [],
+  barWidth = null,
+  activePanel = null,
+  minTabRoom = 150,
+  doorSide = 26,
+  doorGap = 2,
+  toolsCount = 2,
+  fixedCount = 4,
+  barPad = 16,
+  barGap = 6,
+} = {}) {
+  if (barWidth === null || barWidth === undefined || doors.length === 0) {
+    return { shown: doors, folded: [] };
+  }
+  const fixedWidth = fixedCount > 0 ? fixedCount * doorSide + (fixedCount - 1) * doorGap : 0;
+  const toolsWidth = toolsCount * (doorSide + barGap);
+  const budget = barWidth - barPad - toolsWidth - 2 * barGap - fixedWidth - minTabRoom;
+  const step = doorSide + doorGap;
+  const totalDoorsWidth = doors.length * doorSide + (doors.length - 1) * doorGap + (fixedCount > 0 ? doorGap : 0);
+  if (totalDoorsWidth <= budget) return { shown: doors, folded: [] };
+
+  // Reserve one slot for the compact ellipsis overflow button.
+  const available = budget - step - (fixedCount > 0 ? doorGap : 0);
+  const maxVisible = available >= doorSide ? Math.floor((available + doorGap) / step) : 0;
+  if (maxVisible <= 0) return { shown: [], folded: doors };
+
+  const base = doors.slice(0, maxVisible);
+  const active = activePanel && !base.some((d) => d.id === activePanel) ? doors.find((d) => d.id === activePanel) : null;
+  const kept = active ? [...base.slice(0, -1), active] : base;
+  const keptIds = new Set(kept.map((d) => d.id));
+  return { shown: kept, folded: doors.filter((d) => !keptIds.has(d.id)) };
+}

@@ -11,17 +11,50 @@ export const chordParts = (chord) => {
   const all = String(chord).split("-");
   return { mods: ORDER.filter((m) => all.slice(0, -1).includes(m)), key: all.at(-1) || "-" };
 };
-export function glyphs(chord, platform = window()?.platform ?? "macos") {
+class KeyCache {
+  constructor() {
+    this.platform = null;
+    this.bindings = null;
+    this.at = 0;
+    this.kanso = null;
+  }
+
+  platformNow() {
+    if (this.platform === null) this.platform = window()?.platform ?? "macos";
+    return this.platform;
+  }
+
+  bindingsNow() {
+    const now = Date.now();
+    if (!this.bindings || now - this.at > 1000) {
+      this.bindings = keys();
+      this.at = now;
+      this.kanso = new Map(this.bindings.filter((b) => b.section === "layout:kanso").map((b) => [b.keys, b.action]));
+    }
+    return this.bindings;
+  }
+
+  shadowed(binding, bindings) {
+    if (binding.section !== "global") return false;
+    if (bindings === this.bindings && this.kanso) {
+      const act = this.kanso.get(binding.keys);
+      return act !== undefined && act !== binding.action;
+    }
+    return bindings.some((other) => other.section === "layout:kanso" && other.keys === binding.keys && other.action !== binding.action);
+  }
+}
+
+const cache = new KeyCache();
+
+export function glyphs(chord, platform = cache.platformNow()) {
   const { mods, key } = chordParts(chord), labels = modifierGlyphs(platform);
   const name = (labels === MAC ? NAMES : WORDS)[key] ?? (key.length === 1 ? key.toUpperCase() : key);
   return labels === MAC ? `${mods.map((m) => labels[m]).join("")}${name}` : [...mods.map((m) => labels[m]), name].join("+");
 }
 
 const typed = (chord) => !/(^|-)(insert|delete)$/.test(chord);
-const shadowed = (binding, bindings) => binding.section === "global"
-  && bindings.some((other) => other.section === "layout:kanso" && other.keys === binding.keys && other.action !== binding.action);
-export const boundChord = (action, bindings = keys()) => {
-  const bound = bindings.filter((binding) => binding.action === action && !shadowed(binding, bindings)).map((binding) => binding.keys);
+export const boundChord = (action, bindings = cache.bindingsNow()) => {
+  const bound = bindings.filter((binding) => binding.action === action && !cache.shadowed(binding, bindings)).map((binding) => binding.keys);
   return bound.find(typed) ?? bound[0] ?? "";
 };
 

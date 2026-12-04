@@ -1,8 +1,8 @@
 // Kanso's panel kit: the tab group. Apache-2.0.
 // Kept byte for byte by `npm run sync:share`: edit kanso-panel/ui-tab.js.
-import { svg } from "gpui-kit";
+import { image, svg } from "gpui-kit";
 import { Button } from "gpui-base";
-import { FOCUS, CLEAR, glyphOf } from "./ui.js";
+import { FOCUS, CLEAR, ICON, PANE, glyphOf } from "./ui.js";
 import { field } from "./ui-field.js";
 import { mark } from "./ui-mark.js";
 import { pendingDot } from "./ui-state.js";
@@ -35,33 +35,39 @@ const closeGlyph = (id, c, looks, label, onClose, disabled) => painted(Button.ne
   .child(glyph("x", looks, c));
 
 const nameOf = (id, item, c, looks) => (item.editing
-  ? field(`${id}-name`, item.editing, c, { inline: true, spoken: item.label }).min_w(0)
+  ? field(`${id}-name`, item.editing, c, { inline: true, spoken: item.label }).w(PANE.minW)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => cx.stop_propagation())
   : boxOf(looks.label, c).child(item.label));
+
+const programLogo = (item, on, c) => (item.programTint
+  ? svg(item.programIcon).size(ICON).flex_none().text_color(on ? c.text : c.muted)
+  : image(item.programIcon).size(ICON).flex_none());
 
 export function tabItem(id, item, c, { group, on = false, square = false, index = 0, count = 1, onChange = null, onClose = null, onPress = null } = {}) {
   const { disabled } = group;
   const armed = Boolean(item.armed) && !disabled;
+  const logoOnly = Boolean(item.iconOnly && item.programIcon && !item.editing);
   const states = { on, square, armed, pending: Boolean(item.pending), held: Boolean(item.held), live: !disabled && !on && !armed && !item.held };
   const looks = tabLooks(group, states);
-  const dot = (item.dot || (square && item.mark === "blocked")) && !on;
+  const dot = (item.dot || ((square || logoOnly) && item.mark === "blocked")) && !on;
   return painted(Button.new(id), looks.tab, c)
     .border(FOCUS).border_color(CLEAR).focus((s) => s.border_color(c.accent))
     .selected(on)
     .disabled(disabled)
     .set_position(index + 1, count)
     .accessibility_label(item.label)
-    .when(square, (el) => el.tooltip(item.label))
-    .when(!square && Boolean(item.tip), (el) => el.tooltip(item.tip))
+    .when(square || logoOnly, (el) => el.tooltip(item.tip || item.label))
+    .when(!square && !logoOnly && Boolean(item.tip), (el) => el.tooltip(item.tip))
     .when(!disabled, (el) => el.cursor_pointer()
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); onPress?.(e, cx); })
       .on_click((_e, cx) => { if (!on) onChange?.(item.key, cx); }))
-    .when(Boolean(item.icon), (el) => el.child(glyph(item.icon, looks, c)))
-    .when(!square || !item.icon, (el) => el.child(nameOf(id, item, c, looks)))
+    .when(logoOnly, (el) => el.child(programLogo(item, on, c)))
+    .when(!logoOnly && Boolean(item.icon), (el) => el.child(glyph(item.icon, looks, c)))
+    .when(!logoOnly && (!square || !item.icon), (el) => el.child(nameOf(id, item, c, looks)))
     .when(Boolean(item.pending), (el) => el.child(pendingDot(`${id}-pending`, c)))
-    .when(Boolean(item.mark) && !square, (el) => el.child(mark(c, { status: item.mark })))
+    .when(Boolean(item.mark) && !square && !logoOnly, (el) => el.child(mark(c, { status: item.mark })))
     .when(dot, (el) => el.child(boxOf(looks.dot, c)))
-    .when(on && Boolean(item.closable && onClose) && !square && !item.editing, (el) => el.child(closeGlyph(id, c, looks, item.label, onClose, disabled)));
+    .when(on && Boolean(item.closable && onClose) && !square && !logoOnly && !item.editing, (el) => el.child(closeGlyph(id, c, looks, item.label, onClose, disabled)));
 }
 
 export function tab(id, items, value, onChange, c, { disabled = false, spoken = null, collapsed = false, track = true, size = "lg", bar = false, on = {} } = {}) {
